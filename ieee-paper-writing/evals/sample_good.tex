@@ -1,0 +1,53 @@
+\documentclass[journal]{IEEEtran}
+\begin{document}
+\begin{abstract}
+Closed-loop attack recovery for wheeled mobile robots (WMRs) faces residual distribution shifts during trajectory tracking. A unified diagnosis and recovery framework is proposed in this article to maintain bounded tracking error under sensor attacks. Simulation and physical experiments verify reliable detection within 0.09~s and accurate recovery across seven attack modes.
+\end{abstract}
+
+\section{Introduction}
+Wheeled mobile robots (WMRs) are deployed across industrial logistics, warehousing, and automated manufacturing. Sensor attacks compromise pose feedback and degrade closed-loop trajectory tracking.
+
+Recent studies by Zhang \emph{et al.} \cite{zhang2026} investigated fault-tolerant tracking for industrial mobile platforms. The closed-loop architecture is illustrated in Fig.~\ref{fig:arch}. At the $k$th step, the discrete-time state transition is given by
+\begin{equation}
+x_{k+1} = A x_k + B u_k + w_k, \quad w_k \sim \mathcal{N}(0, Q),
+\end{equation}
+where $x_k$ denotes the robot state vector and $u_k$ denotes the control input.
+
+Under Assumption 1, the tracking error remains practically bounded within the admissible input set.
+
+\section{Experimental Setup}
+Attack scenarios are summarized in Table~\ref{tab:attacks}, following prior studies \cite{zhang2026}. Quantitative comparison results are reported in Table~\ref{tab:results}.
+
+\begin{figure}[t]
+\caption{Closed-loop architecture.}
+\label{fig:arch}
+\end{figure}
+
+\begin{table}[t]
+\caption{Attack Scenarios}
+\label{tab:attacks}
+\begin{tabular}{lm{0.65\columnwidth}}
+\toprule
+Attack type & Description \\
+\midrule
+Bias & Constant additive offset on pose measurements, creating persistent steady-state drift. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\caption{Tracking Comparison}
+\label{tab:results}
+\begin{tabular}{lcc}
+\toprule
+Method & RMSE ($\downarrow$) & Delay~s ($\downarrow$) \\
+\midrule
+Baseline & 1.25 & 0.14 \\
+Proposed & \textbf{0.82} & \textbf{0.09} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Conclusion}
+A closed-loop diagnosis and recovery framework for WMR trajectory tracking under sensor attacks has been presented in this article. Future work will extend the architecture to multi-robot coordination under intermittent communication delays.
+\end{document}

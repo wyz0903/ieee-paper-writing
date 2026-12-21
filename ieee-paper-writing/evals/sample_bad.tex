@@ -1,0 +1,44 @@
+\documentclass[journal]{IEEEtran}
+\begin{document}
+\begin{abstract}
+We propose a novel framework---which seamlessly leverages deep learning; specifically, it detects attacks in 0.09 s. Note that no claim is made regarding global stability. This improves tracking for WMRs.
+\end{abstract}
+
+\section{Introduction}
+Fig. 1 shows our system. Because sensor noise varies, fixed thresholds fail. According to Zhang et al. \cite{zhang2026}, control matters: they studied mobile robots (a very common industrial platform in modern factories).
+The k-th step state is given by:
+\begin{equation}
+x_{k+1} = A x_k + B u_k, \quad x_k \in \mathcal{X}. \nonumber
+\end{equation}
+After this update, the controller computes a command.
+
+\section{Experimental Setup and Dataset}
+Table \ref{tab:b} is cited before Table \ref{tab:a}. Furthermore, path following achieves 98.76\% accuracy. Moreover, the baseline reaches 1.24~mm error.
+\begin{table}[t]
+\caption{First table.}
+\label{tab:a}
+\begin{tabular}{lp{0.5\columnwidth}}
+\hline\hline
+Method & Error \\
+\hline
+A & 1.2 \\
+B & 1.25 \\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\caption{Attack taxonomy.}
+\label{tab:b}
+\begin{tabular}{lp{0.5\columnwidth}}
+\hline
+Type & Description \\
+\hline
+Bias & Adds a constant offset to sensor readings \cite{zhang2026}. \\
+\hline
+\end{tabular}
+\end{table}
+
+\section{Conclusion}
+This article concludes the study \cite{zhang2026}.
+\end{document}

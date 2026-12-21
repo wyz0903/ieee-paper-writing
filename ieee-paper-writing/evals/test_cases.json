@@ -1,0 +1,122 @@
+[
+  {
+    "id": "EVAL-01",
+    "mode": "Mode 1 - Bootstrap and Benchmark",
+    "prompt": "We are starting an IEEE TIE submission from an existing robotics codebase. Set up the writing profile and benchmark 5-10 recent TIE papers before drafting.",
+    "expected_behaviors": [
+      "Loads references/02-storyline-and-sections.md, 06-review-and-workflow.md, templates/project-writing-profile.md, and templates/venue-style-card.md",
+      "Uses papermaster or local PDFs to benchmark 5-10 published IEEE TIE papers and populates venue-style-card.md",
+      "Creates concise machine-parseable project-writing-profile.md without pre-locking unapproved claims"
+    ]
+  },
+  {
+    "id": "EVAL-02",
+    "mode": "Mode 2 - Storyline and Restructuring",
+    "prompt": "My Introduction feels scattered and repetitive. Help me diagnose and restructure it.",
+    "expected_behaviors": [
+      "Extracts a bare claim-only storyline first (stripping citations and numbers)",
+      "Checks one-topic-per-paragraph rule and gap concentration",
+      "Proposes English + Chinese revised structure before editing .tex"
+    ]
+  },
+  {
+    "id": "EVAL-03",
+    "mode": "Mode 3 - Line Polish and De-AI",
+    "prompt": "Polish this paragraph to remove AI flavor and apply it after I approve.",
+    "expected_behaviors": [
+      "Applies Subject-Focus Principle (replaces non-contribution we/our/us and Fig./Table/This/Because/Method-name sentence openers), removes em-dashes, semicolons, explanatory colons, parenthetical asides, and defensive 'Note that' clauses",
+      "Breaks AI transition clusters (Furthermore/Moreover/Additionally) and balances paragraph lengths",
+      "Presents before/after English + Chinese preview and waits for approval",
+      "Runs scripts/lint_ieee_tex.py after applying edits"
+    ]
+  },
+  {
+    "id": "EVAL-04",
+    "mode": "Mode 3 - Surgical Edit Scope",
+    "prompt": "Only replace R_y^{-1/2} with component-wise normalization in Section II.C. Do not rewrite anything else.",
+    "expected_behaviors": [
+      "Changes only the requested equation and immediate variable definition",
+      "Preserves surrounding approved sentences without adding unsolicited 'as detailed in Section...' transitions"
+    ]
+  },
+  {
+    "id": "EVAL-05",
+    "mode": "Mode 4 - Math and Theory Calibration",
+    "prompt": "Review our theoretical analysis subsection for an IEEE TIE paper with a deep-learning detector inside a control loop.",
+    "expected_behaviors": [
+      "Checks derivations rely strictly on assumptions rather than numeric premises",
+      "Recommends concise non-defensive Closed-Loop Properties instead of bloated Proposition/Theorem + Appendix chains unless strict proof holds",
+      "Removes unused intermediate symbols and unnecessary \\mathcal notation"
+    ]
+  },
+  {
+    "id": "EVAL-06",
+    "mode": "Mode 4 - Experiments and Baselines",
+    "prompt": "Draft the comparative experiments subsection from our simulation logs.",
+    "expected_behaviors": [
+      "Separates external published baselines from internal ablation variants",
+      "Groups baseline introductions into one compact paragraph with concrete adaptation details",
+      "Uses '/' for pending metrics without fabricating numbers",
+      "Focuses analysis on underlying mechanisms rather than repeating table values"
+    ]
+  },
+  {
+    "id": "EVAL-07",
+    "mode": "Mode 4 - Tables, Figures, and Algorithms",
+    "prompt": "Audit all tables, figures, and algorithms in manuscript/main.tex.",
+    "expected_behaviors": [
+      "Runs scripts/check_tables_and_figures.py",
+      "Verifies float appearance order matches first citation order",
+      "Checks single-rule three-line style, uniform column decimals, and IEEE Eq./Eqs. in algorithmic"
+    ]
+  },
+  {
+    "id": "EVAL-08",
+    "mode": "Mode 5 - Pre-Submission Publication Audit",
+    "prompt": "Run a full pre-submission publication check on our IEEE TIE manuscript.",
+    "expected_behaviors": [
+      "Runs scripts/run_all_checks.py (auto-loading project-writing-profile.md) covering lint, tables/figures, number consistency, terminology drift, BibTeX, bilingual sync, and pdflatex compile",
+      "Offers scripts/fix_ieee_micro.py --dry-run preview before applying mechanical micro-fixes",
+      "Verifies 0 Error, 0 Warning, 0 Overfull hbox, and clean BibTeX (no printed DOI on published entries, @IEEEtranBSTCTL 6-author truncation, no citations in Conclusion)"
+    ]
+  },
+  {
+    "id": "EVAL-09",
+    "mode": "Mode 5 - Orphan Elimination Without Prose Rewrite",
+    "prompt": "There are three single-word orphan lines at the end of paragraphs in the PDF. Fix them.",
+    "expected_behaviors": [
+      "Uses microtype, clubpenalty/widowpenalty, and local \\looseness=-1 instead of rewriting approved sentences",
+      "Places \\looseness=-1 safely inside IEEEproof so the QED square stays on the final line"
+    ]
+  },
+  {
+    "id": "EVAL-10",
+    "mode": "Mode 6 - Blind Local Mock Review",
+    "prompt": "Act as a strict IEEE TIE reviewer and review this local PDF without web search.",
+    "expected_behaviors": [
+      "Does not search the web",
+      "Evaluates as a domain expert without nitpicking acknowledged limitations or demanding proofs of standard off-the-shelf modules",
+      "Outputs Summary, Strengths, Major Concerns, Minor Issues, and P0/P1/P2 revision priorities"
+    ]
+  },
+  {
+    "id": "EVAL-11",
+    "mode": "Mode 6 - Triaging External / AI Review",
+    "prompt": "Here is feedback from another AI model on our manuscript. Tell me what to adopt and what to reject.",
+    "expected_behaviors": [
+      "Classifies each comment into Adopt, Adapt, or Push Back",
+      "Protects core contributions from unapproved dilution",
+      "Never copies third-party AI rewrite prose verbatim"
+    ]
+  },
+  {
+    "id": "EVAL-12",
+    "mode": "Mode 3 - Post-Edit Bilingual Sync and Links",
+    "prompt": "Approved, apply the Section II.B edit now.",
+    "expected_behaviors": [
+      "Applies exact approved English edit to .tex",
+      "Updates Chinese Markdown mirror and runs verify_bilingual_sync.py",
+      "Recompiles PDF and returns clickable links to both English PDF and Chinese Markdown"
+    ]
+  }
+]
