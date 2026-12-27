@@ -51,25 +51,33 @@ Route each request to one mode and read only the manuals required for that mode.
 Default mode is strict IEEE (`document_type: ieee`). Relax IEEE-only rules **only** when the user explicitly requests a non-IEEE genre (such as a mathematical modeling paper, lab report, thesis, or Chinese draft) or sets `document_type` in `project-writing-profile.md`:
 
 - **Layer 1 (Always Enforced, Never Relaxed):** Cognitive economy (one topic per paragraph), Subject-Focus Principle, de-AI restraint (no defensive disclaimers, AI cliches, or transition clusters; English prose still bans em-dashes, semicolons, explanatory colons, and parenthetical asides), notation economy, mechanism-over-telemetry analysis, zero fabrication (`/` placeholders), terminology/numeric/table consistency, propose-before-editing, and strict edit scope.
-- **Layer 2 (Overrideable Only When Conflicting With Target Genre/Template):** IEEE-specific section phrasing (`... is proposed in this article.`, roadmap close, 150-word Intro cap, 0 citations in Conclusion, ~40 references, anti-lab-report framing), IEEE BibTeX rules (`@IEEEtranBSTCTL`, `xdoi`, IEEE abbreviations/months/`Art. no.`), `IEEEproof`, and English-only `.tex` lint rules on Chinese or non-LaTeX drafts.
+- **Layer 2 (Overrideable Only When Conflicting With Target Genre/Template):** IEEE-specific section phrasing (`... is proposed in this article.`, roadmap close, 150-word Intro cap, 0 citations in Conclusion, ~40 references, anti-lab-report framing), IEEE BibTeX rules (`@IEEEtranBSTCTL`, `xdoi`, IEEE abbreviations/months/`Art. no.`), `IEEEproof`, and LaTeX-only rules (`~`, `\emph{et al.}`, `\end{equation}`, `pdflatex`) on non-LaTeX drafts (or English lexical regexes on Chinese-only prose).
 - **Explicit-Waiver Gate:** Never silently skip rules. Before drafting or editing in non-IEEE mode, state in 2 to 3 lines which Layer 2 items are waived for the target genre; all unmentioned rules stay active. See Section 7 of [06-review-and-workflow.md](./references/06-review-and-workflow.md) for the genre matrix.
 
 ## Deterministic Verification Scripts
 
 All scripts use Python 3 standard library only and support `--json`. When `--profile` is passed, `run_all_checks.py` automatically loads project overrides and canonical terminology from `project-writing-profile.md`.
 
-```bash
-# Unified publication check (reads overrides and term table from profile if provided)
-python scripts/run_all_checks.py --tex manuscript/main.tex --profile project-writing-profile.md --zh manuscript_zh.md
+- **Supported input formats:** LaTeX (`.tex`, `.ltx`), Markdown (`.md`, `.markdown`, `.qmd`, `.rmd`), plain text (`.txt`, `.rst`, `.org`, `.adoc`, or piped `--stdin`), Word (`.docx`), OpenDocument (`.odt`), HTML (`.html`, `.htm`), and RTF (`.rtf`). Non-LaTeX inputs automatically run prose/de-AI lint, table decimal checks, prose-to-table numeric checks, and terminology checks while skipping LaTeX-only steps (`check_ieee_bib`, `compile_check`).
+- **Unsupported-format fallback (mandatory):** When reviewing or polishing an unsupported format (such as `.pdf`, legacy `.doc`, `.pages`, `.pptx`, or pasted chat text), do **not** skip deterministic checks. Extract plain text or convert to `.txt`, `.md`, `.docx`, or `.tex` (or pipe the extracted text directly via `--stdin`) and run `run_all_checks.py` / `lint_ieee_tex.py` / `check_terminology.py` on the extracted text.
 
-# Preview safe mechanical micro-fixes (units ~, ordinals, et al., equation blanks, published doi->xdoi)
+```bash
+# Unified publication check on LaTeX, Markdown, plain text, DOCX, ODT, HTML, or RTF
+python scripts/run_all_checks.py --tex manuscript/main.tex --profile project-writing-profile.md --zh manuscript_zh.md
+python scripts/run_all_checks.py --input draft.docx --profile project-writing-profile.md
+
+# Check unformatted plain text or extracted snippets via stdin
+python scripts/lint_ieee_tex.py --stdin < draft.txt
+python scripts/run_all_checks.py --stdin --format markdown --profile project-writing-profile.md < draft.md
+
+# Preview safe mechanical micro-fixes for LaTeX/BibTeX (units ~, ordinals, et al., equation blanks, published doi->xdoi)
 python scripts/fix_ieee_micro.py --tex manuscript/main.tex --bib manuscript/references.bib --dry-run
 
 # Individual targeted scripts
 python scripts/lint_ieee_tex.py manuscript/main.tex
 python scripts/check_tables_and_figures.py manuscript/main.tex
 python scripts/check_ieee_bib.py --tex manuscript/main.tex --bib manuscript/references.bib
-python scripts/check_terminology.py --tex manuscript/main.tex --profile project-writing-profile.md
+python scripts/check_terminology.py --input manuscript/main.tex --profile project-writing-profile.md
 python scripts/check_number_consistency.py manuscript/main.tex
 python scripts/verify_bilingual_sync.py --tex manuscript/main.tex --zh manuscript_zh.md
 python scripts/compile_check.py manuscript/main.tex

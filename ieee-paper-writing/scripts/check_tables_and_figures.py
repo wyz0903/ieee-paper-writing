@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic checker for IEEE tables, figures, float ordering, and algorithms in LaTeX."""
+"""Deterministic checker for tables, figures, float ordering, and algorithms in LaTeX and general documents."""
 
 from __future__ import annotations
 
@@ -11,7 +11,13 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from _tex_utils import iter_body_lines, load_tex_lines, rel_loc
+from _tex_utils import (
+    FORMAT_CHOICES,
+    UnsupportedFormatError,
+    iter_document_lines,
+    load_document_lines,
+    rel_loc,
+)
 
 
 @dataclass
@@ -26,13 +32,59 @@ class Finding:
 
 LABEL_RE = re.compile(r"\\label\{([^}]+)\}")
 REF_RE = re.compile(r"\\(?:ref|autoref|Cref|cref)\{([^}]+)\}")
-NUM_DEC_RE = re.compile(r"^(?:\\textbf\{|\\underline\{)?\s*-?\d+\.(\d+)\s*(?:\})?(?:~?[a-zA-Z%]+)?$")
+NUM_DEC_RE = re.compile(r"^(?:\\textbf\{|\\underline\{|\*\*|__)?\s*-?\d+\.(\d+)\s*(?:\}|\*\*|__)?(?:~?[a-zA-Z%]+)?$")
 
 
-def check_tables_and_figures(tex_path: Path) -> list[Finding]:
-    lines = load_tex_lines(tex_path)
-    stream = list(iter_body_lines(lines))
+def check_tables_and_figures(
+    tex_path: Path | None,
+    *,
+    text: str | None = None,
+    fmt: str = "auto",
+) -> tuple[list[Finding], str]:
+    lines, doc_format = load_document_lines(tex_path, text=text, fmt=fmt)
+    is_tex = doc_format == "tex"
+    stream = list(iter_document_lines(lines, doc_format))
     findings: list[Finding] = []
+
+    if not is_tex:
+        # Check decimal precision consistency per column for Markdown / DOCX / ODT / HTML pipe tables
+        cur_rows: list[tuple[str, int, str]] = []
+
+        def analyze_pipe_table(rows: list[tuple[str, int, str]]):
+            if not rows:
+                return
+            col_decimals: dict[int, set[int]] = defaultdict(set)
+            col_first_loc: dict[int, tuple[str, int]] = {}
+            data_row_idx = 0
+            for rf, rl, rc in rows:
+                cells = [c.strip() for c in rc.strip().strip("|").split("|")]
+                if all(set(c.replace(" ", "")) <= {"-", ":"} for c in cells if c):
+                    continue
+                if data_row_idx > 0:
+                    for ci, cell in enumerate(cells):
+                        m = NUM_DEC_RE.match(cell)
+                        if m:
+                            col_decimals[ci].add(len(m.group(1)))
+                            col_first_loc.setdefault(ci, (rf, rl))
+                data_row_idx += 1
+            for ci, decs in sorted(col_decimals.items()):
+                if len(decs) > 1:
+                    rf, rl = col_first_loc[ci]
+                    findings.append(Finding(
+                        "ERROR", "TABLE_DECIMAL_INCONSISTENCY", rf, rl,
+                        f"Inconsistent decimal places {sorted(decs)} in table column {ci+1}; unify precision per column.",
+                        "",
+                    ))
+
+        for ln, env_stack, _ in stream:
+            if "tabular" in env_stack:
+                cur_rows.append((rel_loc(ln.file), ln.line_no, ln.code))
+            elif cur_rows:
+                analyze_pipe_table(cur_rows)
+                cur_rows = []
+        if cur_rows:
+            analyze_pipe_table(cur_rows)
+        return findings, doc_format
 
     # 1. Track figure and table label definition order vs first citation order
     fig_defs: list[tuple[str, str, int]] = []
@@ -188,34 +240,56 @@ def check_tables_and_figures(tex_path: Path) -> list[Finding]:
     check_order("Figure", fig_defs, fig_refs)
     check_order("Table", tab_defs, tab_refs)
 
-    return findings
+    return findings, doc_format
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Check IEEE tables, figures, float ordering, and algorithms.")
-    ap.add_argument("tex_file", type=Path, help="Path to main .tex file")
+    ap = argparse.ArgumentParser(description="Check tables, figures, float ordering, and algorithms (LaTeX, Markdown, DOCX, ODT, HTML).")
+    ap.add_argument("input_file", nargs="?", type=Path, default=None, help="Path to input file or '-' for stdin")
+    ap.add_argument("--stdin", action="store_true", help="Read text from standard input")
+    ap.add_argument("--format", dest="fmt", choices=FORMAT_CHOICES, default="auto", help="Override input format detection")
     ap.add_argument("--json", action="store_true", help="Output JSON")
     ap.add_argument("--strict", action="store_true", help="Exit non-zero on warnings too")
     args = ap.parse_args()
 
-    if not args.tex_file.exists():
-        print(f"File not found: {args.tex_file}", file=sys.stderr)
+    use_stdin = args.stdin or args.input_file is None or str(args.input_file) == "-"
+    raw_text: str | None = None
+    in_path: Path | None = None
+    if use_stdin:
+        if sys.stdin.isatty() and args.input_file is None and not args.stdin:
+            print("No input file specified (pass a file path or --stdin).", file=sys.stderr)
+            return 2
+        raw_text = sys.stdin.read()
+    else:
+        in_path = args.input_file
+        if not in_path.exists():
+            print(f"File not found: {in_path}", file=sys.stderr)
+            return 2
+
+    try:
+        findings, doc_format = check_tables_and_figures(in_path, text=raw_text, fmt=args.fmt)
+    except UnsupportedFormatError as exc:
+        if args.json:
+            print(json.dumps({"tool": "check_tables_and_figures", "error": str(exc)}, ensure_ascii=False, indent=2))
+        else:
+            print(f"[check_tables_and_figures] ERROR: {exc}", file=sys.stderr)
         return 2
 
-    findings = check_tables_and_figures(args.tex_file)
     errs = [f for f in findings if f.severity == "ERROR"]
     warns = [f for f in findings if f.severity == "WARNING"]
+    label = "<stdin>" if in_path is None else str(in_path)
 
     if args.json:
         print(json.dumps({
             "tool": "check_tables_and_figures",
-            "file": str(args.tex_file),
+            "file": label,
+            "format": doc_format,
             "errors": len(errs),
             "warnings": len(warns),
             "findings": [asdict(f) for f in findings],
         }, ensure_ascii=False, indent=2))
     else:
-        print(f"[check_tables_and_figures] {args.tex_file}: {len(errs)} ERROR(s), {len(warns)} WARNING(s)")
+        print(f"[check_tables_and_figures] {label} ({doc_format}): {len(errs)} ERROR(s), {len(warns)} WARNING(s)")
         for f in findings:
             print(f"  {f.severity:7s} [{f.rule}] {f.file}:{f.line} - {f.message}")
             if f.excerpt:

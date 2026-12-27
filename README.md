@@ -53,7 +53,7 @@ bash ./scripts/install_skill.sh --target all --mode symlink
 
 ## Deterministic Verification Scripts
 
-All verification scripts require only Python 3 (standard library) and support `--json`.
+All verification scripts require only Python 3 (standard library) and support `--json`. Beyond LaTeX (`.tex`/`.ltx`), `run_all_checks.py`, `lint_ieee_tex.py`, `check_tables_and_figures.py`, `check_number_consistency.py`, and `check_terminology.py` natively support Markdown (`.md`/`.qmd`/`.rmd`), plain text (`.txt`/`.rst`/`.org`/`.adoc` or `--stdin`), Word (`.docx`), OpenDocument (`.odt`), HTML (`.html`), and RTF (`.rtf`). For unsupported formats (such as `.pdf` or legacy `.doc`), extract plain text or convert to `.txt`/`.md`/`.tex` and pass the file or pipe via `--stdin`.
 
 ```bash
 # Full publication audit (auto-loads project-writing-profile.md when present)
@@ -62,13 +62,17 @@ python ieee-paper-writing/scripts/run_all_checks.py \
   --bib path/to/references.bib \
   --profile path/to/project-writing-profile.md
 
+# Audit non-LaTeX drafts (.md, .txt, .docx, .odt, .html, .rtf) or piped plain text
+python ieee-paper-writing/scripts/run_all_checks.py --input path/to/draft.docx --profile path/to/project-writing-profile.md
+python ieee-paper-writing/scripts/lint_ieee_tex.py --stdin < path/to/draft.txt
+
 # Preview safe mechanical micro-fixes before applying (--dry-run by default)
 python ieee-paper-writing/scripts/fix_ieee_micro.py \
   --tex path/to/main.tex \
   --bib path/to/references.bib
 ```
 
-Works seamlessly alongside [PaperMaster](https://github.com/wyz0903/PaperMaster) (literature search & citation grounding) and [ReviseMaster](https://github.com/wyz0903/ReviseMaster) (PDF annotation & side-by-side LaTeX review).
+Works directly alongside [PaperMaster](https://github.com/wyz0903/PaperMaster) (literature search & citation grounding) and [ReviseMaster](https://github.com/wyz0903/ReviseMaster) (PDF annotation & side-by-side LaTeX review).
 
 ## License
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic prose, de-AI, equation, acronym, and IEEE micro-typography linter for LaTeX."""
+"""Deterministic prose, de-AI, equation, acronym, and IEEE micro-typography linter for LaTeX and general text."""
 
 from __future__ import annotations
 
@@ -11,7 +11,16 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from _tex_utils import extract_braced_arg, iter_body_lines, load_tex_lines, rel_loc, strip_inline_math
+from _tex_utils import (
+    FORMAT_CHOICES,
+    UnsupportedFormatError,
+    extract_braced_arg,
+    iter_document_lines,
+    load_document_lines,
+    rel_loc,
+    strip_inline_math,
+    strip_markdown_for_prose,
+)
 
 
 @dataclass
@@ -28,7 +37,7 @@ SKIP_PROSE_ENVS = {
     "equation", "equation*", "align", "align*", "gather", "gather*", "multline", "multline*",
     "eqnarray", "eqnarray*", "IEEEeqnarray", "IEEEeqnarray*", "tabular", "tabularx", "array",
     "algorithm", "algorithmic", "verbatim", "lstlisting", "minted", "tikzpicture", "thebibliography",
-    "IEEEkeywords", "IEEEbiography", "IEEEbiographynophoto",
+    "IEEEkeywords", "IEEEbiography", "IEEEbiographynophoto", "frontmatter",
 }
 DISPLAY_EQ_ENVS = {"equation", "equation*", "align", "align*", "gather", "gather*", "IEEEeqnarray", "IEEEeqnarray*"}
 
@@ -114,15 +123,19 @@ def is_whitelisted_paren(inner: str, before: str) -> bool:
 
 
 def lint_tex(
-    tex_path: Path,
+    tex_path: Path | None,
+    *,
+    text: str | None = None,
+    fmt: str = "auto",
     allow_first_person: bool = False,
     strict_third_person: bool = False,
     etal_style: str = "italic",
     max_intro_words: int = 150,
-) -> list[Finding]:
-    lines = load_tex_lines(tex_path)
+) -> tuple[list[Finding], str]:
+    lines, doc_format = load_document_lines(tex_path, text=text, fmt=fmt)
+    is_tex = doc_format == "tex"
     findings: list[Finding] = []
-    body_stream = list(iter_body_lines(lines))
+    body_stream = list(iter_document_lines(lines, doc_format))
 
     # Track paragraph buffers for paragraph-level checks (intro length, imbalance, consecutive The, AI transitions)
     para_lines: list[tuple[str, int, str, str]] = []  # (file_str, line_no, clean_prose, section)
@@ -196,103 +209,14 @@ def lint_tex(
         fstr = rel_loc(ln.file)
         in_skip_env = any(e in SKIP_PROSE_ENVS for e in env_stack)
         in_display_eq = any(e in DISPLAY_EQ_ENVS for e in env_stack)
-        in_caption = r"\caption" in code
+        in_caption = is_tex and (r"\caption" in code)
         in_abstract = "abstract" in env_stack
 
-        # Skip multi-line frontmatter commands like \author{...}, \title{...}, \thanks{...}, \markboth{...}
-        if skip_brace_depth > 0:
-            for ch in code:
-                if ch == "{":
-                    skip_brace_depth += 1
-                elif ch == "}":
-                    skip_brace_depth = max(0, skip_brace_depth - 1)
-            continue
-        if re.match(r"^\s*\\(?:author|title|thanks|markboth)\s*(?:\[[^\]]*\])?\s*\{", code):
-            depth = 0
-            for ch in code:
-                if ch == "{":
-                    depth += 1
-                elif ch == "}":
-                    depth = max(0, depth - 1)
-            skip_brace_depth = depth
-            continue
-
-        # --- Check equation environment rules ---
-        if r"\begin{equation}" in code or ("equation" in env_stack and not code.strip().startswith(r"\end{")):
-            if r"\nonumber" in code or r"\notag" in code:
-                findings.append(Finding(
-                    "ERROR", "EQ_NONUMBER", fstr, ln.line_no,
-                    "Use 'equation*' instead of 'equation' with \\nonumber/\\notag to avoid hyperref duplicate anchor warnings.",
-                    code.strip()[:100],
-                ))
-
-        if r"\begin{equation" in code and idx > 0:
-            # Look back at last non-empty line
-            j = idx - 1
-            while j >= 0 and not body_stream[j][0].code.strip():
-                j -= 1
-            if j >= 0:
-                prev_ln = body_stream[j][0]
-                if EQ_COLON_PRE_RE.search(prev_ln.code):
-                    findings.append(Finding(
-                        "ERROR", "EQ_PRECEDING_COLON", rel_loc(prev_ln.file), prev_ln.line_no,
-                        "Remove colon before display equation after 'is/given by/defined as'.",
-                        prev_ln.code.strip()[-80:],
-                    ))
-
-        if r"\end{equation" in code:
-            # Inspect next line(s)
-            if idx + 1 < len(body_stream):
-                nxt = body_stream[idx + 1][0]
-                nxt_s = nxt.code.strip()
-                if nxt_s == "":
-                    # Blank line present: check first non-empty line after it
-                    k = idx + 2
-                    while k < len(body_stream) and not body_stream[k][0].code.strip():
-                        k += 1
-                    if k < len(body_stream):
-                        after_ln = body_stream[k][0]
-                        after_s = after_ln.code.strip()
-                        if re.match(r"^(?:\\noindent\s*)?(where|with)\b", after_s):
-                            findings.append(Finding(
-                                "ERROR", "EQ_AFTER_WHERE_BLANK", rel_loc(after_ln.file), after_ln.line_no,
-                                "Remove blank line between \\end{equation} and lowercase 'where/with' continuation.",
-                                after_s[:90],
-                            ))
-                else:
-                    # No blank line immediately after \end{equation}: flag if uppercase new sentence starts!
-                    if not nxt_s.startswith("\\") and re.match(r"^[A-Z][a-z]", nxt_s):
-                        findings.append(Finding(
-                            "ERROR", "EQ_AFTER_UPPER_NO_BLANK", rel_loc(nxt.file), nxt.line_no,
-                            "Insert a blank line after \\end{equation} before a new capitalized sentence to restore paragraph indentation.",
-                            nxt_s[:90],
-                        ))
-
-        # --- Check \mathcal overuse (everywhere in body) ---
-        for m in MATHCAL_RE.finditer(code):
-            sym = m.group(1).strip()
-            if sym != "N":
-                findings.append(Finding(
-                    "WARNING", "MATHCAL_OVERUSE", fstr, ln.line_no,
-                    f"Avoid unnecessary calligraphic letter '\\mathcal{{{sym}}}' unless standard convention (e.g. \\mathcal{{N}}).",
-                    code.strip()[:100],
-                ))
-
-        # --- Check citations in Conclusion ---
-        if "conclu" in sec.lower() and re.search(r"\\cite[pt]?\s*\{", code):
-            findings.append(Finding(
-                "ERROR", "CITE_IN_CONCLUSION", fstr, ln.line_no,
-                "Citations are forbidden in the Conclusion section.",
-                code.strip()[:100],
-            ))
-
-        # --- Check Section Title anti-AI patterns ---
-        msec = SEC_CMD_RE.search(code)
-        if msec:
+        # Non-TeX heading line (Markdown #, extracted docx/odt/html heading, or plain heading)
+        if not is_tex and "heading" in env_stack:
             flush_para()
-            brace_idx = msec.end() - 1
-            title_txt, _ = extract_braced_arg(code, brace_idx)
-            if re.search(r"\band\b", title_txt) and not re.search(r"(?:Acknowledgment|Discussion)", title_txt, re.I):
+            title_txt = re.sub(r"^\s*#{1,6}\s+", "", code).strip()
+            if re.search(r"\band\b", title_txt) and not re.search(r"(?:Acknowledgment|Discussion|Conclusion|Limitation|Strength|Weakness|Result)", title_txt, re.I):
                 findings.append(Finding(
                     "WARNING", "AI_SECTION_TITLE", fstr, ln.line_no,
                     f"Check dual 'XX and XX' section title '{title_txt}'; prefer concise engineering-native headings.",
@@ -306,60 +230,176 @@ def lint_tex(
                 ))
             continue
 
+        if is_tex:
+            # Skip multi-line frontmatter commands like \author{...}, \title{...}, \thanks{...}, \markboth{...}
+            if skip_brace_depth > 0:
+                for ch in code:
+                    if ch == "{":
+                        skip_brace_depth += 1
+                    elif ch == "}":
+                        skip_brace_depth = max(0, skip_brace_depth - 1)
+                continue
+            if re.match(r"^\s*\\(?:author|title|thanks|markboth)\s*(?:\[[^\]]*\])?\s*\{", code):
+                depth = 0
+                for ch in code:
+                    if ch == "{":
+                        depth += 1
+                    elif ch == "}":
+                        depth = max(0, depth - 1)
+                skip_brace_depth = depth
+                continue
+
+            # --- Check equation environment rules ---
+            if r"\begin{equation}" in code or ("equation" in env_stack and not code.strip().startswith(r"\end{")):
+                if r"\nonumber" in code or r"\notag" in code:
+                    findings.append(Finding(
+                        "ERROR", "EQ_NONUMBER", fstr, ln.line_no,
+                        "Use 'equation*' instead of 'equation' with \\nonumber/\\notag to avoid hyperref duplicate anchor warnings.",
+                        code.strip()[:100],
+                    ))
+
+            if r"\begin{equation" in code and idx > 0:
+                j = idx - 1
+                while j >= 0 and not body_stream[j][0].code.strip():
+                    j -= 1
+                if j >= 0:
+                    prev_ln = body_stream[j][0]
+                    if EQ_COLON_PRE_RE.search(prev_ln.code):
+                        findings.append(Finding(
+                            "ERROR", "EQ_PRECEDING_COLON", rel_loc(prev_ln.file), prev_ln.line_no,
+                            "Remove colon before display equation after 'is/given by/defined as'.",
+                            prev_ln.code.strip()[-80:],
+                        ))
+
+            if r"\end{equation" in code:
+                if idx + 1 < len(body_stream):
+                    nxt = body_stream[idx + 1][0]
+                    nxt_s = nxt.code.strip()
+                    if nxt_s == "":
+                        k = idx + 2
+                        while k < len(body_stream) and not body_stream[k][0].code.strip():
+                            k += 1
+                        if k < len(body_stream):
+                            after_ln = body_stream[k][0]
+                            after_s = after_ln.code.strip()
+                            if re.match(r"^(?:\\noindent\s*)?(where|with)\b", after_s):
+                                findings.append(Finding(
+                                    "ERROR", "EQ_AFTER_WHERE_BLANK", rel_loc(after_ln.file), after_ln.line_no,
+                                    "Remove blank line between \\end{equation} and lowercase 'where/with' continuation.",
+                                    after_s[:90],
+                                ))
+                    else:
+                        if not nxt_s.startswith("\\") and re.match(r"^[A-Z][a-z]", nxt_s):
+                            findings.append(Finding(
+                                "ERROR", "EQ_AFTER_UPPER_NO_BLANK", rel_loc(nxt.file), nxt.line_no,
+                                "Insert a blank line after \\end{equation} before a new capitalized sentence to restore paragraph indentation.",
+                                nxt_s[:90],
+                            ))
+
+            # --- Check \mathcal overuse (everywhere in body) ---
+            for m in MATHCAL_RE.finditer(code):
+                sym = m.group(1).strip()
+                if sym != "N":
+                    findings.append(Finding(
+                        "WARNING", "MATHCAL_OVERUSE", fstr, ln.line_no,
+                        f"Avoid unnecessary calligraphic letter '\\mathcal{{{sym}}}' unless standard convention (e.g. \\mathcal{{N}}).",
+                        code.strip()[:100],
+                    ))
+
+            # --- Check citations in Conclusion ---
+            if "conclu" in sec.lower() and re.search(r"\\cite[pt]?\s*\{", code):
+                findings.append(Finding(
+                    "ERROR", "CITE_IN_CONCLUSION", fstr, ln.line_no,
+                    "Citations are forbidden in the Conclusion section.",
+                    code.strip()[:100],
+                ))
+
+            # --- Check Section Title anti-AI patterns ---
+            msec = SEC_CMD_RE.search(code)
+            if msec:
+                flush_para()
+                brace_idx = msec.end() - 1
+                title_txt, _ = extract_braced_arg(code, brace_idx)
+                if re.search(r"\band\b", title_txt) and not re.search(r"(?:Acknowledgment|Discussion)", title_txt, re.I):
+                    findings.append(Finding(
+                        "WARNING", "AI_SECTION_TITLE", fstr, ln.line_no,
+                        f"Check dual 'XX and XX' section title '{title_txt}'; prefer concise engineering-native headings.",
+                        code.strip()[:100],
+                    ))
+                if re.match(r"^Online\s+Execution\s+Workflow\b", title_txt, re.I):
+                    findings.append(Finding(
+                        "WARNING", "AI_SECTION_TITLE", fstr, ln.line_no,
+                        f"AI-flavored section title '{title_txt}'; prefer a concise summarizing noun phrase.",
+                        code.strip()[:100],
+                    ))
+                continue
+
         # Blank line or structural command breaks paragraph
-        if not code.strip() or in_skip_env or in_display_eq or code.strip().startswith(("\\begin{", "\\end{", "\\item", "\\caption", "\\label", "\\centering", "\\includegraphics")):
+        stripped = code.strip()
+        if not stripped or in_skip_env or in_display_eq or (is_tex and stripped.startswith(("\\begin{", "\\end{", "\\item", "\\caption", "\\label", "\\centering", "\\includegraphics"))):
             flush_para()
 
         if in_skip_env or in_display_eq:
             continue
 
-        # Ignore pure command/preamble/title/author lines
-        stripped = code.strip()
-        if not stripped or stripped.startswith(("\\title", "\\author", "\\thanks", "\\markboth", "\\maketitle", "\\IEEEpeerreviewmaketitle", "\\bibliographystyle", "\\bibliography", "\\bstctlcite", "\\appendices", "\\appendix", "\\vspace", "\\hspace", "\\newpage", "\\clearpage")):
+        # Ignore pure LaTeX commands or Markdown horizontal rules
+        if not stripped:
+            continue
+        if is_tex and stripped.startswith(("\\title", "\\author", "\\thanks", "\\markboth", "\\maketitle", "\\IEEEpeerreviewmaketitle", "\\bibliographystyle", "\\bibliography", "\\bstctlcite", "\\appendices", "\\appendix", "\\vspace", "\\hspace", "\\newpage", "\\clearpage")):
+            continue
+        if not is_tex and re.fullmatch(r"[-*_]{3,}", stripped):
+            flush_para()
             continue
 
         # --- IEEE micro-typography on raw code (prose lines) ---
-        # 1. et al. style and citation check
-        if etal_style == "italic":
-            if PLAIN_ET_AL_RE.search(code):
+        if is_tex:
+            # 1. et al. style and citation check
+            if etal_style == "italic":
+                if PLAIN_ET_AL_RE.search(code):
+                    findings.append(Finding(
+                        "ERROR", "ET_AL_STYLE", fstr, ln.line_no,
+                        "Italicize 'et al.' as '\\emph{et al.}' per IEEE style.",
+                        stripped[:100],
+                    ))
+            elif etal_style == "roman":
+                if ITALIC_ET_AL_RE.search(code):
+                    findings.append(Finding(
+                        "ERROR", "ET_AL_STYLE", fstr, ln.line_no,
+                        "Use roman 'et al.' per configured project style.",
+                        stripped[:100],
+                    ))
+            if "et al." in code and ET_AL_MISSING_CITE_RE.search(code):
+                nxt_cite = (idx + 1 < len(body_stream) and body_stream[idx + 1][0].code.strip().startswith(("\\cite", "~\\cite")))
+                if not nxt_cite:
+                    findings.append(Finding(
+                        "WARNING", "ET_AL_MISSING_CITE", fstr, ln.line_no,
+                        "Attach bracketed citation '\\cite{...}' immediately after 'et al.'.",
+                        stripped[:100],
+                    ))
+
+            # 2. Ordinals
+            if ORDINAL_BAD_RE.search(code):
                 findings.append(Finding(
-                    "ERROR", "ET_AL_STYLE", fstr, ln.line_no,
-                    "Italicize 'et al.' as '\\emph{et al.}' per IEEE style.",
-                    stripped[:100],
-                ))
-        elif etal_style == "roman":
-            if ITALIC_ET_AL_RE.search(code):
-                findings.append(Finding(
-                    "ERROR", "ET_AL_STYLE", fstr, ln.line_no,
-                    "Use roman 'et al.' per configured project style.",
-                    stripped[:100],
-                ))
-        if "et al." in code and ET_AL_MISSING_CITE_RE.search(code):
-            # Ignore if next line starts with \cite
-            nxt_cite = (idx + 1 < len(body_stream) and body_stream[idx + 1][0].code.strip().startswith(("\\cite", "~\\cite")))
-            if not nxt_cite:
-                findings.append(Finding(
-                    "WARNING", "ET_AL_MISSING_CITE", fstr, ln.line_no,
-                    "Attach bracketed citation '\\cite{...}' immediately after 'et al.'.",
+                    "ERROR", "ORDINAL_FORMAT", fstr, ln.line_no,
+                    "Use IEEE ordinal format '$k$th' (no hyphen or superscript).",
                     stripped[:100],
                 ))
 
-        # 2. Ordinals
-        if ORDINAL_BAD_RE.search(code):
-            findings.append(Finding(
-                "ERROR", "ORDINAL_FORMAT", fstr, ln.line_no,
-                "Use IEEE ordinal format '$k$th' (no hyphen or superscript).",
-                stripped[:100],
-            ))
-
-        # 3. Non-breaking space before units
-        for m in UNITS_RE.finditer(strip_latex_commands_for_prose(code)):
-            # Skip figure/table numbering like "Table 1 s..."? Unit list is strict, check not inside \cite
-            findings.append(Finding(
-                "ERROR", "UNIT_NBSP", fstr, ln.line_no,
-                f"Use non-breaking space '~' between number and unit: '{m.group(1)}~{m.group(2)}'.",
-                stripped[:100],
-            ))
+            # 3. Non-breaking space before units
+            for m in UNITS_RE.finditer(strip_latex_commands_for_prose(code)):
+                findings.append(Finding(
+                    "ERROR", "UNIT_NBSP", fstr, ln.line_no,
+                    f"Use non-breaking space '~' between number and unit: '{m.group(1)}~{m.group(2)}'.",
+                    stripped[:100],
+                ))
+        else:
+            # In plain/Markdown text, still flag hyphenated index ordinals like "k-th"
+            if re.search(r"\b[ijkntm]-th\b", code):
+                findings.append(Finding(
+                    "ERROR", "ORDINAL_FORMAT", fstr, ln.line_no,
+                    "Avoid hyphenated ordinal (e.g., 'k-th'); use 'kth' or '$k$th'.",
+                    stripped[:100],
+                ))
 
         # 4. Inline numbered sub-heading ending in colon
         if RUNIN_COLON_RE.search(code):
@@ -370,7 +410,7 @@ def lint_tex(
             ))
 
         # --- Prose lexical & punctuation checks ---
-        prose = strip_latex_commands_for_prose(code)
+        prose = strip_latex_commands_for_prose(code) if is_tex else strip_markdown_for_prose(code)
         prose_clean = re.sub(r"\s+", " ", prose).strip()
         if not prose_clean:
             continue
@@ -387,8 +427,7 @@ def lint_tex(
         for m in re.finditer(r"\b([A-Z]{2,8})s?\b", prose_clean):
             acr = m.group(1)
             if acr not in STANDARD_EXEMPT_ACRONYMS and acr not in target_def and acr not in target_use:
-                # Ignore all-caps section/math tokens like MATH
-                if acr != "MATH":
+                if acr not in ("MATH", "CODE"):
                     target_use[acr] = (fstr, ln.line_no)
 
         # 5. First-person pronouns (script flags every occurrence for semantic Subject-Focus review; --strict-third-person upgrades to ERROR)
@@ -430,7 +469,7 @@ def lint_tex(
                 ))
 
         # 9. Double quotes
-        if "``" in code or "''" in code or '"' in prose_clean:
+        if (is_tex and ("``" in code or "''" in code)) or '"' in prose_clean or "“" in prose_clean or "”" in prose_clean:
             findings.append(Finding(
                 "ERROR", "DOUBLE_QUOTES", fstr, ln.line_no,
                 "Avoid double quotes in ordinary prose.",
@@ -488,44 +527,68 @@ def lint_tex(
                     "",
                 ))
 
-    return findings
+    return findings, doc_format
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Lint IEEE LaTeX manuscript against style and de-AI rules.")
-    ap.add_argument("tex_file", type=Path, help="Path to main .tex file")
+    ap = argparse.ArgumentParser(description="Lint LaTeX, Markdown, plain text, DOCX, ODT, HTML, or RTF against style and de-AI rules.")
+    ap.add_argument("input_file", nargs="?", type=Path, default=None, help="Path to input file (.tex, .md, .txt, .docx, .odt, .html, .rtf) or '-' for stdin")
+    ap.add_argument("--stdin", action="store_true", help="Read text from standard input")
+    ap.add_argument("--format", dest="fmt", choices=FORMAT_CHOICES, default="auto", help="Override input format detection")
     ap.add_argument("--allow-first-person", action="store_true", help="Silence all first-person review alerts")
     ap.add_argument("--strict-third-person", action="store_true", help="Treat every first-person pronoun as a hard ERROR")
-    ap.add_argument("--etal-style", choices=["italic", "roman"], default="italic", help="Required style for et al.")
+    ap.add_argument("--etal-style", choices=["italic", "roman"], default="italic", help="Required style for et al. (LaTeX mode)")
     ap.add_argument("--max-intro-words", type=int, default=150, help="Word threshold for Introduction paragraphs")
     ap.add_argument("--json", action="store_true", help="Output JSON")
     ap.add_argument("--strict", action="store_true", help="Exit non-zero on warnings as well as errors")
     args = ap.parse_args()
 
-    if not args.tex_file.exists():
-        print(f"File not found: {args.tex_file}", file=sys.stderr)
+    use_stdin = args.stdin or args.input_file is None or str(args.input_file) == "-"
+    raw_text: str | None = None
+    in_path: Path | None = None
+    if use_stdin:
+        if sys.stdin.isatty() and args.input_file is None and not args.stdin:
+            print("No input file specified (pass a file path or --stdin).", file=sys.stderr)
+            return 2
+        raw_text = sys.stdin.read()
+    else:
+        in_path = args.input_file
+        if not in_path.exists():
+            print(f"File not found: {in_path}", file=sys.stderr)
+            return 2
+
+    try:
+        findings, doc_format = lint_tex(
+            in_path,
+            text=raw_text,
+            fmt=args.fmt,
+            allow_first_person=args.allow_first_person,
+            strict_third_person=args.strict_third_person,
+            etal_style=args.etal_style,
+            max_intro_words=args.max_intro_words,
+        )
+    except UnsupportedFormatError as exc:
+        if args.json:
+            print(json.dumps({"tool": "lint_ieee_tex", "error": str(exc)}, ensure_ascii=False, indent=2))
+        else:
+            print(f"[lint_ieee_tex] ERROR: {exc}", file=sys.stderr)
         return 2
 
-    findings = lint_tex(
-        args.tex_file,
-        allow_first_person=args.allow_first_person,
-        strict_third_person=args.strict_third_person,
-        etal_style=args.etal_style,
-        max_intro_words=args.max_intro_words,
-    )
     errs = [f for f in findings if f.severity == "ERROR"]
     warns = [f for f in findings if f.severity == "WARNING"]
+    label = "<stdin>" if in_path is None else str(in_path)
 
     if args.json:
         print(json.dumps({
             "tool": "lint_ieee_tex",
-            "file": str(args.tex_file),
+            "file": label,
+            "format": doc_format,
             "errors": len(errs),
             "warnings": len(warns),
             "findings": [asdict(f) for f in findings],
         }, ensure_ascii=False, indent=2))
     else:
-        print(f"[lint_ieee_tex] {args.tex_file}: {len(errs)} ERROR(s), {len(warns)} WARNING(s)")
+        print(f"[lint_ieee_tex] {label} ({doc_format}): {len(errs)} ERROR(s), {len(warns)} WARNING(s)")
         for f in findings:
             print(f"  {f.severity:7s} [{f.rule}] {f.file}:{f.line} - {f.message}")
             if f.excerpt:
